@@ -71,10 +71,38 @@ export default function StudentLoginPage() {
         return;
       }
 
+      // Create voting session via API (uses service role)
+      const sessionResponse = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: student.id,
+          electionId: activeElection.id,
+        }),
+      });
+
+      const sessionResult = await sessionResponse.json();
+
+      console.log('Session creation response:', { 
+        status: sessionResponse.ok, 
+        hasToken: !!sessionResult.sessionToken 
+      });
+
+      if (!sessionResponse.ok || !sessionResult.success || !sessionResult.sessionToken) {
+        console.error('Session creation failed:', sessionResult);
+        setError(sessionResult.error || 'Failed to create voting session. Please try again.');
+        setLoading(false);
+        return;
+      }
+
       // Store student info in session storage
       sessionStorage.setItem("student_id", student.id);
       sessionStorage.setItem("student_name", `${student.first_name} ${student.last_name}`);
+      sessionStorage.setItem("student_grade", student.grade_level.toString());
       sessionStorage.setItem("election_id", activeElection.id);
+      sessionStorage.setItem("session_token", sessionResult.sessionToken);
+
+      console.log('Login successful, session token stored');
 
       // Redirect to voting page
       router.push(`/vote/${activeElection.id}`);

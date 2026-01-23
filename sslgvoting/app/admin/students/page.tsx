@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Plus, Pencil, Trash2, Search, Upload, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Users, Download } from "lucide-react";
+import { toast } from "sonner";
 
 interface Student {
   id: string;
@@ -211,7 +212,7 @@ export default function StudentsPage() {
           console.log('Column headers:', results.meta.fields);
 
           if (!results.data || results.data.length === 0) {
-            alert('CSV file is empty or invalid');
+            toast.error('CSV file is empty or invalid');
             setImporting(false);
             return;
           }
@@ -246,7 +247,7 @@ export default function StudentsPage() {
           console.log('Students to import:', studentsToImport);
 
           if (studentsToImport.length === 0) {
-            alert('No valid student data found in CSV. Please ensure your CSV has columns: Student ID, Full Name, Grade, Email, Contact Number');
+            toast.error('No valid student data found in CSV. Please ensure your CSV has columns: Student ID, Full Name, Grade, Email, Contact Number');
             setImporting(false);
             return;
           }
@@ -265,22 +266,22 @@ export default function StudentsPage() {
 
           if (!response.ok) {
             console.error('Database error:', result.error);
-            alert(`Error importing students: ${result.error}`);
+            toast.error(`Error importing students: ${result.error}`);
           } else {
-            alert(`Successfully imported ${studentsToImport.length} students!`);
+            toast.success(`Successfully imported ${studentsToImport.length} students!`);
             await fetchStudents();
             setImportDialogOpen(false);
             setCsvFile(null);
           }
         } catch (err) {
           console.error('Import error:', err);
-          alert('Error importing students. Please check the console for details.');
+          toast.error('Error importing students. Please check the console for details.');
         }
         setImporting(false);
       },
       error: (error) => {
         console.error('CSV parsing error:', error);
-        alert('Error parsing CSV file. Please check the format.');
+        toast.error('Error parsing CSV file. Please check the format.');
         setImporting(false);
       }
     });

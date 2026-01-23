@@ -131,46 +131,77 @@ export default function AdminDashboard() {
         totalVotes = count || 0;
         votingPercentage = activeStudents ? (totalVotes / activeStudents) * 100 : 0;
 
-        // Get top candidates by vote count
-        const { data: votesData } = await supabase
+        // Get top candidates by vote count using service role to avoid RLS issues
+        const { data: votesData, error: votesError } = await supabase
           .from("votes")
-          .select(`
-            candidate_id,
-            candidates (
-              id,
-              students (first_name, last_name),
-              positions (name),
-              partylists (name, color)
-            )
-          `)
+          .select("candidate_id, election_id")
           .eq("election_id", activeElection.id);
 
-        // Count votes per candidate
-        const voteCount: { [key: string]: any } = {};
-        votesData?.forEach(vote => {
-          const candidateId = vote.candidate_id;
-          if (!voteCount[candidateId]) {
-            voteCount[candidateId] = {
-              candidate: vote.candidates,
-              votes: 0
+        console.log('Votes data fetch:', { count: votesData?.length, error: votesError });
+
+        if (votesData && votesData.length > 0) {
+          // Count votes per candidate
+          const voteCount: { [key: string]: number } = {};
+          votesData.forEach(vote => {
+            const candidateId = vote.candidate_id;
+            voteCount[candidateId] = (voteCount[candidateId] || 0) + 1;
+          });
+
+          // Get candidate details
+          const candidateIds = Object.keys(voteCount);
+          const { data: candidatesData } = await supabase
+            .from("candidates")
+            .select(`
+              id,
+              student_id,
+              position_id,
+              partylist_id
+            `)
+            .in("id", candidateIds);
+
+          // Get student details
+          const studentIds = candidatesData?.map(c => c.student_id) || [];
+          const { data: studentsData } = await supabase
+            .from("students")
+            .select("id, first_name, last_name")
+            .in("id", studentIds);
+
+          // Get position details
+          const positionIds = candidatesData?.map(c => c.position_id) || [];
+          const { data: positionsData } = await supabase
+            .from("positions")
+            .select("id, name")
+            .in("id", positionIds);
+
+          // Get partylist details
+          const partylistIds = candidatesData?.filter(c => c.partylist_id).map(c => c.partylist_id) || [];
+          const { data: partylistsData } = await supabase
+            .from("partylists")
+            .select("id, name, color")
+            .in("id", partylistIds);
+
+          // Build top candidates array
+          topCandidates = candidatesData?.map(candidate => {
+            const student = studentsData?.find(s => s.id === candidate.student_id);
+            const position = positionsData?.find(p => p.id === candidate.position_id);
+            const partylist = partylistsData?.find(p => p.id === candidate.partylist_id);
+
+            return {
+              candidate: {
+                id: candidate.id,
+                students: student || { first_name: 'Unknown', last_name: '' },
+                positions: position || { name: 'Unknown Position' },
+                partylists: partylist || null
+              },
+              votes: voteCount[candidate.id] || 0
             };
-          }
-          voteCount[candidateId].votes += 1;
-        });
-
-        topCandidates = Object.values(voteCount)
+          })
           .sort((a: any, b: any) => b.votes - a.votes)
-          .slice(0, 5);
+          .slice(0, 5) || [];
+        }
 
-        // Get recent votes (last hour)
-        const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        const { count: recentCount } = await supabase
-          .from("votes")
-          .select("*", { count: "exact", head: true })
-          .eq("election_id", activeElection.id)
-          .gte("voted_at", oneHourAgo);
-
-        recentVotes = recentCount || 0;
+        // Get recent votes (in votes table - no timestamp column, so count all)
+        recentVotes = votesData?.length || 0;
       }
 
       // Get partylist vote distribution
@@ -181,29 +212,43 @@ export default function AdminDashboard() {
         .eq("is_active", true);
 
       if (partylists && activeElection) {
-        // Get votes per partylist
-        const { data: partyVotesData } = await supabase
+        // Get all votes for this election
+        const { data: allVotesData } = await supabase
           .from("votes")
-          .select(`
-            candidates (
-              partylist_id
-            )
-          `)
+          .select("candidate_id")
           .eq("election_id", activeElection.id);
 
-        const partyVoteCount: { [key: string]: number } = {};
-        partyVotesData?.forEach((vote: any) => {
-          const partylistId = vote.candidates?.partylist_id;
-          if (partylistId) {
-            partyVoteCount[partylistId] = (partyVoteCount[partylistId] || 0) + 1;
-          }
-        });
+        if (allVotesData && allVotesData.length > 0) {
+          // Get candidate partylist info
+          const candidateIds = [...new Set(allVotesData.map(v => v.candidate_id))];
+          const { data: candidatesWithPartylist } = await supabase
+            .from("candidates")
+            .select("id, partylist_id")
+            .in("id", candidateIds);
 
-        partylistVotes = partylists.map((party, index) => ({
-          name: party.name,
-          value: partyVoteCount[party.id] || 0,
-          color: party.color || CHART_COLORS[index % CHART_COLORS.length],
-        }));
+          // Count votes per partylist
+          const partyVoteCount: { [key: string]: number } = {};
+          allVotesData.forEach((vote: any) => {
+            const candidate = candidatesWithPartylist?.find(c => c.id === vote.candidate_id);
+            const partylistId = candidate?.partylist_id;
+            if (partylistId) {
+              partyVoteCount[partylistId] = (partyVoteCount[partylistId] || 0) + 1;
+            }
+          });
+
+          partylistVotes = partylists.map((party, index) => ({
+            name: party.name,
+            value: partyVoteCount[party.id] || 0,
+            color: party.color || CHART_COLORS[index % CHART_COLORS.length],
+          }));
+        } else {
+          // No votes yet, show zero for all
+          partylistVotes = partylists.map((party, index) => ({
+            name: party.name,
+            value: 0,
+            color: party.color || CHART_COLORS[index % CHART_COLORS.length],
+          }));
+        }
       }
 
       setStats({

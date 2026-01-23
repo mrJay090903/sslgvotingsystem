@@ -31,10 +31,18 @@ function LoginForm() {
 
       console.log("Attempting login with:", { username, role });
 
-      // First, get the user by username to find their email
+      // First, try to find the user by username only (to see if they exist at all)
+      const { data: allUsers, error: allUsersError } = await supabase
+        .from("users")
+        .select("email, role, is_active, username")
+        .eq("username", username);
+
+      console.log("All users with username:", allUsers, allUsersError);
+
+      // Now get the user by username and role
       const { data: userData, error: userError } = await supabase
         .from("users")
-        .select("email, role")
+        .select("email, role, is_active")
         .eq("username", username)
         .eq("role", role)
         .single();
@@ -43,7 +51,19 @@ function LoginForm() {
 
       if (userError || !userData) {
         console.error("User not found:", userError);
-        setError(`Invalid username or password. Error: ${userError?.message || 'User not found'}`);
+        if (allUsers && allUsers.length > 0) {
+          const foundUser = allUsers[0];
+          setError(`Account found but role is '${foundUser.role}'. Please login at /auth/login?role=${foundUser.role}`);
+        } else {
+          setError("Invalid username or password. Make sure you created the account from Admin > Accounts.");
+        }
+        setLoading(false);
+        return;
+      }
+
+      // Check if teacher account is active (only if is_active field exists)
+      if (role === "teacher" && userData.is_active !== undefined && userData.is_active === false) {
+        setError("Your account has been deactivated. Please contact the administrator.");
         setLoading(false);
         return;
       }
@@ -60,7 +80,7 @@ function LoginForm() {
 
       if (signInError) {
         console.error("Sign in error:", signInError);
-        setError(`Invalid username or password. Error: ${signInError.message}`);
+        setError("Invalid username or password");
         setLoading(false);
         return;
       }
@@ -75,7 +95,7 @@ function LoginForm() {
       }
     } catch (err) {
       console.error("Login error:", err);
-      setError(`An error occurred: ${err instanceof Error ? err.message : 'Please try again.'}`);
+      setError("An error occurred. Please try again.");
       setLoading(false);
     }
   };

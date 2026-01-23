@@ -27,7 +27,9 @@ import {
   Search,
   Bell,
   Settings,
-  ChevronDown
+  ChevronDown,
+  Award,
+  UserCog
 } from "lucide-react";
 
 export default function AdminLayout({
@@ -80,9 +82,11 @@ export default function AdminLayout({
   const navigation = [
     { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
     { name: "Students", href: "/admin/students", icon: Users },
+    { name: "Positions", href: "/admin/positions", icon: Award },
     { name: "Candidates", href: "/admin/candidates", icon: UserCircle },
     { name: "Partylists", href: "/admin/partylists", icon: Flag },
     { name: "Elections", href: "/admin/elections", icon: Vote },
+    { name: "Accounts", href: "/admin/accounts", icon: UserCog },
   ];
 
   if (loading) {

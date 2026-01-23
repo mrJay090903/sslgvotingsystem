@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -9,11 +9,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Trash2, UserCircle } from "lucide-react";
+import { Plus, Trash2, UserCircle, Upload, X } from "lucide-react";
+import { toast } from "sonner";
+import Image from "next/image";
 
 interface Candidate {
   id: string;
   platform: string | null;
+  vision: string | null;
+  mission: string | null;
+  photo_url: string | null;
   is_active: boolean;
   student: { "Full Name": string; "Student ID": string } | null;
   position: { name: string } | null;
@@ -47,11 +52,17 @@ export default function CandidatesPage() {
   const [partylists, setPartylists] = useState<Partylist[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [formData, setFormData] = useState({
     student_id: "",
     position_id: "",
     partylist_id: "",
     platform: "",
+    vision: "",
+    mission: "",
+    photo_url: "",
     is_active: true,
   });
 
@@ -80,24 +91,37 @@ export default function CandidatesPage() {
       setCandidates(Array.isArray(candidatesData) ? candidatesData : []);
       setStudents(Array.isArray(studentsData) ? studentsData : []);
       
-      // Filter active positions and deduplicate by id
+      // Filter active positions and deduplicate by id and name
       const activePositions = Array.isArray(positionsData) 
         ? positionsData.filter((p: Position) => p.is_active) 
         : [];
-      const uniquePositions = activePositions.filter(
-        (pos: Position, index: number, self: Position[]) => 
-          index === self.findIndex((p) => p.id === pos.id)
-      );
+      const seenPositionIds = new Set<string>();
+      const seenPositionNames = new Set<string>();
+      const uniquePositions = activePositions.filter((pos: Position) => {
+        if (seenPositionIds.has(pos.id) || seenPositionNames.has(pos.name)) {
+          return false;
+        }
+        seenPositionIds.add(pos.id);
+        seenPositionNames.add(pos.name);
+        return true;
+      });
       setPositions(uniquePositions);
       
-      // Filter active partylists and deduplicate by id
+      // Filter active partylists and deduplicate by id and name
+      // Also exclude "Independent" since we add it manually in the dropdown
       const activePartylists = Array.isArray(partylistsData) 
-        ? partylistsData.filter((p: Partylist) => p.is_active) 
+        ? partylistsData.filter((p: Partylist) => p.is_active && p.name.toLowerCase() !== 'independent') 
         : [];
-      const uniquePartylists = activePartylists.filter(
-        (pl: Partylist, index: number, self: Partylist[]) => 
-          index === self.findIndex((p) => p.id === pl.id)
-      );
+      const seenPartylistIds = new Set<string>();
+      const seenPartylistNames = new Set<string>();
+      const uniquePartylists = activePartylists.filter((pl: Partylist) => {
+        if (seenPartylistIds.has(pl.id) || seenPartylistNames.has(pl.name)) {
+          return false;
+        }
+        seenPartylistIds.add(pl.id);
+        seenPartylistNames.add(pl.name);
+        return true;
+      });
       setPartylists(uniquePartylists);
     } catch (err) {
       console.error('Error fetching data:', err);
@@ -105,18 +129,86 @@ export default function CandidatesPage() {
     setLoading(false);
   };
 
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate file type
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(file.type)) {
+      toast.error('Invalid file type. Please upload a JPEG, PNG, WebP, or GIF image.');
+      return;
+    }
+
+    // Validate file size (5MB max)
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('File too large. Maximum size is 5MB.');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const uploadFormData = new FormData();
+      uploadFormData.append('file', file);
+
+      const response = await fetch('/api/upload', {
+        method: 'POST',
+        body: uploadFormData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        toast.error('Upload failed: ' + result.error);
+      } else {
+        setFormData({ ...formData, photo_url: result.photo_url });
+        setPhotoPreview(result.photo_url);
+        toast.success('Photo uploaded successfully');
+      }
+    } catch (err) {
+      console.error('Upload error:', err);
+      toast.error('Failed to upload photo');
+    }
+    setUploading(false);
+  };
+
+  const removePhoto = async () => {
+    if (formData.photo_url) {
+      // Delete the uploaded file
+      const filename = formData.photo_url.split('/').pop();
+      try {
+        await fetch(`/api/upload?filename=${filename}`, { method: 'DELETE' });
+      } catch (err) {
+        console.error('Failed to delete photo:', err);
+      }
+    }
+    setFormData({ ...formData, photo_url: '' });
+    setPhotoPreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
     try {
+      // Handle "independent" selection as null partylist
+      const partylistId = formData.partylist_id === 'independent' || !formData.partylist_id 
+        ? null 
+        : formData.partylist_id;
+      
       const response = await fetch('/api/candidates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           student_id: formData.student_id,
           position_id: formData.position_id,
-          partylist_id: formData.partylist_id || null,
+          partylist_id: partylistId,
           platform: formData.platform || null,
+          vision: formData.vision || null,
+          mission: formData.mission || null,
+          photo_url: formData.photo_url || null,
           is_active: formData.is_active,
         }),
       });
@@ -124,14 +216,30 @@ export default function CandidatesPage() {
       const result = await response.json();
 
       if (!response.ok) {
-        alert("Error: " + result.error);
+        toast.error(result.error || 'Failed to create candidate');
       } else {
+        toast.success('Candidate added successfully');
         await fetchData();
-        resetForm();
+        // Close dialog and reset form without deleting the saved photo
+        setFormData({
+          student_id: "",
+          position_id: "",
+          partylist_id: "",
+          platform: "",
+          vision: "",
+          mission: "",
+          photo_url: "",
+          is_active: true,
+        });
+        setPhotoPreview(null);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+        setDialogOpen(false);
       }
     } catch (err) {
       console.error('Error creating candidate:', err);
-      alert('Error creating candidate');
+      toast.error('Failed to create candidate');
     }
   };
 
@@ -144,21 +252,37 @@ export default function CandidatesPage() {
       });
 
       if (response.ok) {
+        toast.success('Candidate deleted successfully');
         await fetchData();
+      } else {
+        toast.error('Failed to delete candidate');
       }
     } catch (err) {
       console.error('Error deleting candidate:', err);
+      toast.error('Failed to delete candidate');
     }
   };
 
   const resetForm = () => {
+    // If there's an uploaded photo that wasn't saved, delete it
+    if (formData.photo_url && photoPreview) {
+      const filename = formData.photo_url.split('/').pop();
+      fetch(`/api/upload?filename=${filename}`, { method: 'DELETE' }).catch(() => {});
+    }
     setFormData({
       student_id: "",
       position_id: "",
       partylist_id: "",
       platform: "",
+      vision: "",
+      mission: "",
+      photo_url: "",
       is_active: true,
     });
+    setPhotoPreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     setDialogOpen(false);
   };
 
@@ -207,10 +331,10 @@ export default function CandidatesPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50/50 hover:bg-slate-50/50">
+                <TableHead className="text-slate-600 font-semibold">Photo</TableHead>
                 <TableHead className="text-slate-600 font-semibold">Name</TableHead>
                 <TableHead className="text-slate-600 font-semibold">Position</TableHead>
                 <TableHead className="text-slate-600 font-semibold">Partylist</TableHead>
-                <TableHead className="text-slate-600 font-semibold">Platform</TableHead>
                 <TableHead className="text-slate-600 font-semibold">Status</TableHead>
                 <TableHead className="text-right text-slate-600 font-semibold">Actions</TableHead>
               </TableRow>
@@ -229,6 +353,21 @@ export default function CandidatesPage() {
               ) : (
                 candidates.map((candidate) => (
                   <TableRow key={candidate.id} className="hover:bg-sky-50/50 transition-colors">
+                    <TableCell>
+                      {candidate.photo_url ? (
+                        <Image
+                          src={candidate.photo_url}
+                          alt={candidate.student?.["Full Name"] || "Candidate"}
+                          width={40}
+                          height={40}
+                          className="w-10 h-10 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
+                          <UserCircle className="w-6 h-6 text-slate-400" />
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell className="font-medium text-slate-800">
                       {candidate.student?.["Full Name"] || "N/A"}
                     </TableCell>
@@ -241,9 +380,6 @@ export default function CandidatesPage() {
                       ) : (
                         <Badge variant="outline">Independent</Badge>
                       )}
-                    </TableCell>
-                    <TableCell className="max-w-xs truncate text-slate-600">
-                      {candidate.platform || "No platform"}
                     </TableCell>
                     <TableCell>
                       <Badge className={candidate.is_active 
@@ -272,7 +408,7 @@ export default function CandidatesPage() {
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={(open) => !open && resetForm()}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-slate-800">Add New Candidate</DialogTitle>
           </DialogHeader>
@@ -336,13 +472,96 @@ export default function CandidatesPage() {
             </div>
 
             <div className="space-y-2">
+              <Label className="text-slate-700">Photo</Label>
+              <div className="flex items-center gap-4">
+                {photoPreview ? (
+                  <div className="relative">
+                    <Image
+                      src={photoPreview}
+                      alt="Candidate preview"
+                      width={80}
+                      height={80}
+                      className="w-20 h-20 rounded-lg object-cover border border-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={removePhoto}
+                      className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 text-white rounded-full flex items-center justify-center hover:bg-red-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="w-20 h-20 rounded-lg border-2 border-dashed border-slate-300 flex items-center justify-center bg-slate-50">
+                    <UserCircle className="w-10 h-10 text-slate-400" />
+                  </div>
+                )}
+                <div className="flex-1">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                    id="photo-upload"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="border-slate-200"
+                  >
+                    {uploading ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-sky-500 border-t-transparent rounded-full animate-spin mr-2"></div>
+                        Uploading...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4 mr-2" />
+                        Upload Photo
+                      </>
+                    )}
+                  </Button>
+                  <p className="text-xs text-slate-500 mt-1">JPEG, PNG, WebP, GIF (max 5MB)</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
               <Label htmlFor="platform" className="text-slate-700">Platform</Label>
               <Textarea
                 id="platform"
                 value={formData.platform}
                 onChange={(e) => setFormData({ ...formData, platform: e.target.value })}
                 placeholder="Enter candidate's platform or campaign message"
-                rows={3}
+                rows={2}
+                className="border-slate-200"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="vision" className="text-slate-700">Vision</Label>
+              <Textarea
+                id="vision"
+                value={formData.vision}
+                onChange={(e) => setFormData({ ...formData, vision: e.target.value })}
+                placeholder="Enter candidate's vision statement"
+                rows={2}
+                className="border-slate-200"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="mission" className="text-slate-700">Mission</Label>
+              <Textarea
+                id="mission"
+                value={formData.mission}
+                onChange={(e) => setFormData({ ...formData, mission: e.target.value })}
+                placeholder="Enter candidate's mission statement"
+                rows={2}
                 className="border-slate-200"
               />
             </div>
@@ -366,6 +585,7 @@ export default function CandidatesPage() {
               </Button>
               <Button 
                 type="submit"
+                disabled={uploading}
                 className="bg-gradient-to-r from-sky-500 to-blue-600 text-white hover:from-sky-600 hover:to-blue-700"
               >
                 Add Candidate
